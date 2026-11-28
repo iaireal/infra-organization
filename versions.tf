@@ -24,6 +24,14 @@ terraform {
   }
 }
 
+locals {
+  default_tags = {
+    Project   = "iaireal"
+    ManagedBy = "terraform"
+    Repo      = "infra-organization"
+  }
+}
+
 provider "aws" {
   region = "us-east-1"
 
@@ -31,10 +39,42 @@ provider "aws" {
   allowed_account_ids = [var.management_account_id]
 
   default_tags {
-    tags = {
-      Project   = "iaireal"
-      ManagedBy = "terraform"
-      Repo      = "infra-organization"
-    }
+    tags = local.default_tags
+  }
+}
+
+# The two providers below reach into a member account. They start from the
+# management account's credentials and assume OrganizationAccountAccessRole,
+# the role every member account is created with (see organization.tf).
+
+# For the audit log bucket, see cloudtrail.tf.
+provider "aws" {
+  alias  = "log_archive"
+  region = "us-east-1"
+
+  allowed_account_ids = [local.log_archive_account_id]
+
+  assume_role {
+    role_arn = "arn:aws:iam::${local.log_archive_account_id}:role/OrganizationAccountAccessRole"
+  }
+
+  default_tags {
+    tags = local.default_tags
+  }
+}
+
+# For the organization's access analyzer, see access_analyzer.tf.
+provider "aws" {
+  alias  = "security"
+  region = "us-east-1"
+
+  allowed_account_ids = [local.security_account_id]
+
+  assume_role {
+    role_arn = "arn:aws:iam::${local.security_account_id}:role/OrganizationAccountAccessRole"
+  }
+
+  default_tags {
+    tags = local.default_tags
   }
 }
