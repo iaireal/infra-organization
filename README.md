@@ -233,6 +233,13 @@ from outside the organization. An external access analyzer is free.
 
 - The security account is registered as the **delegated administrator** for Access
   Analyzer.
+- Access Analyzer's **service-linked role** is created in the management account. The
+  service uses it to read the list of accounts, and an analyzer in a delegated
+  administrator account cannot be created without it.
+
+A new service-linked role takes a minute or two to be visible to Access Analyzer. If the
+first apply fails with "Access Analyzer Service Linked Role is not in the organizational
+management account" or "couldn't find resource", wait a minute, then plan and apply again.
 - **One analyzer,** `iaireal-organization`, is created in the security account and covers
   every account. Its findings are read there, in the IAM console under Access Analyzer.
 
