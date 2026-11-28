@@ -12,3 +12,8 @@ output "state_bucket" {
   description = "Bucket that holds Terraform state and lock files."
   value       = aws_s3_bucket.terraform_state.bucket
 }
+
+output "cloudtrail_bucket" {
+  description = "Bucket in the log archive account that holds the audit logs."
+  value       = aws_s3_bucket.cloudtrail_logs.bucket
+}

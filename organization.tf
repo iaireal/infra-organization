@@ -16,8 +16,10 @@ resource "aws_organizations_organization" "this" {
   # Services allowed to act across the organization. Removing an entry turns
   # that service's organization integration off.
   aws_service_access_principals = [
-    "sso.amazonaws.com", # IAM Identity Center (already enabled before import)
-    "iam.amazonaws.com", # centralized root access, see root_access.tf
+    "sso.amazonaws.com",             # IAM Identity Center (already enabled before import)
+    "iam.amazonaws.com",             # centralized root access, see root_access.tf
+    "cloudtrail.amazonaws.com",      # organization trail, see cloudtrail.tf
+    "access-analyzer.amazonaws.com", # organization analyzer, see access_analyzer.tf
   ]
 
   lifecycle {

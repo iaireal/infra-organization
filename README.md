@@ -1,13 +1,15 @@
 # infra-organization
 
 Terraform that sets up the AWS organization for iaireal: the accounts, who can sign in to
-them, the limits on what can be done inside them, a spending alert, and the S3 bucket
+them, the limits on what can be done inside them, a spending alert, the audit log of
+every account, a watch for resources shared outside the organization, and the S3 bucket
 where Terraform keeps its state.
 
 It is the first infrastructure repository to apply, because every other one deploys into
 an account that this one creates.
 
-- **Runs against:** the organization's management account
+- **Runs against:** the organization's management account, and from there the log
+  archive and security accounts
 - **Region:** `us-east-1`
 - **Status:** applied
 - **Private values:** none in this repository, see [Private values](#private-values)
@@ -49,11 +51,14 @@ Organization
 ├── management account                    billing, Identity Center, this Terraform
 │     ├── S3 bucket: Terraform state and locks
 │     ├── Budget: monthly spend alert for the whole organization
-│     └── Identity Center: permission sets and account access
+│     ├── Identity Center: permission sets and account access
+│     └── CloudTrail: one trail recording every account
 │
 ├── Security (organizational unit)
 │     ├── iaireal-log-archive             audit logs
+│     │     └── S3 bucket: the CloudTrail log files
 │     └── iaireal-security                security tooling
+│           └── IAM Access Analyzer: one analyzer covering every account
 │
 └── Workloads (organizational unit)
       ├── iaireal-prod                    the live application
@@ -80,6 +85,8 @@ starting with fewer accounts and adding the rest later is a one-line change.
 | IAM Identity Center | The single sign-in for all accounts. This is what `aws sso login` uses. |
 | Permission set | A named level of access in Identity Center, such as administrator or read-only. |
 | Trusted access | Permission for an AWS service to act across the whole organization. |
+| Delegated administrator | A member account allowed to run one AWS service for the whole organization, so the management account does not have to. |
+| Trail | A CloudTrail configuration that saves the record of API calls to a bucket. |
 
 ## Private values
 
@@ -110,10 +117,15 @@ The provider has `allowed_account_ids` set to `management_account_id`, so Terraf
 to run if the signed-in profile points at any other account. Every resource gets the tags
 `Project`, `ManagedBy` and `Repo`.
 
+Two more providers, `aws.log_archive` and `aws.security`, reach into those member
+accounts. They start from the management account's credentials and assume
+`OrganizationAccountAccessRole` there, so one sign-in to the management account is still
+all that is needed.
+
 ### `locals.tf`
 
-The state bucket name, built from the management account ID, and the list of allowed
-regions.
+The state bucket name, built from the management account ID, the IDs of the log archive
+and security accounts, and the list of allowed regions.
 
 ### `variables.tf`
 
@@ -128,6 +140,9 @@ The inputs, which are set in the private inputs file:
 | `admin_permission_set_name` | Existing administrator permission set | none |
 | `budget_alert_email` | Where budget alerts are sent | none |
 | `monthly_budget_usd` | Monthly budget for the whole organization | `10` |
+| `log_archive_account_name` | Which entry of `accounts` stores the audit logs | `iaireal-log-archive` |
+| `security_account_name` | Which entry of `accounts` runs the security tooling | `iaireal-security` |
+| `cloudtrail_log_retention_days` | Days the audit log files are kept, 90 at least | `365` |
 
 Terraform rejects the input if two accounts share an email, if an OU name is unknown, or
 if a placeholder `example.com` address is left in.
@@ -141,8 +156,8 @@ access block for the management account, so no bucket there can ever be made pub
 ### `organization.tf`
 
 - **The organization.** It already existed, so an `import` block adopts it instead of
-  creating it. The only change is enabling trusted access for IAM, which centralized root
-  access needs.
+  creating it. The changes are enabling trusted access for IAM (which centralized root
+  access needs), CloudTrail and IAM Access Analyzer.
 - **Two organizational units,** Security and Workloads.
 - **The member accounts,** one per entry in `var.accounts`. Each is created with the
   `OrganizationAccountAccessRole` role, which lets an administrator of the management
@@ -190,6 +205,37 @@ in the console; this file only looks them up. It adds:
 
 After applying, the sign-in portal shows each account with the roles available on it.
 
+### `cloudtrail.tf`
+
+CloudTrail records every call made to the AWS API: who made it, when, from where and what
+it changed. Without a trail AWS keeps that record for only 90 days and it cannot be
+searched across accounts.
+
+- **One organization trail,** `iaireal-organization`, created in the management account.
+  It records the management events of every account, including accounts added later, in
+  every region, with log file validation on so tampering can be detected.
+- **A bucket in the log archive account,** `iaireal-cloudtrail-logs-<log-archive-account-id>`.
+  Its policy lets only this trail write to it. It has versioning, encryption at rest, all
+  public access blocked, HTTPS required and `prevent_destroy`. Log files are deleted after
+  `cloudtrail_log_retention_days` (365 by default).
+
+The `ProtectSecurityBaseline` guardrail stops member accounts from stopping or changing
+the trail.
+
+**Cost.** The first trail's management events are free. The only charge is S3 storage for
+the log files, which is a few cents a month at this scale.
+
+### `access_analyzer.tf`
+
+IAM Access Analyzer reads the policies attached to resources (S3 buckets, IAM roles, KMS
+keys, Lambda functions, secrets and others) and reports every resource that can be reached
+from outside the organization. An external access analyzer is free.
+
+- The security account is registered as the **delegated administrator** for Access
+  Analyzer.
+- **One analyzer,** `iaireal-organization`, is created in the security account and covers
+  every account. Its findings are read there, in the IAM console under Access Analyzer.
+
 ### `budget.tf`
 
 One monthly cost budget. Because the management account pays the consolidated bill, the
@@ -199,8 +245,8 @@ not stop spending.
 
 ### `outputs.tf`
 
-Prints the member account IDs, the organizational unit IDs and the state bucket name after
-an apply. Other repositories need the account IDs.
+Prints the member account IDs, the organizational unit IDs, the state bucket name and the
+audit log bucket name after an apply. Other repositories need the account IDs.
 
 ### `Taskfile.yml`
 
@@ -305,14 +351,14 @@ in `identity_center.tf`. For more than two people, switch to groups.
   Removing `sso.amazonaws.com` would disable sign-in across the organization.
 - **Never commit a `*.tfvars` file, a state file or a saved plan.** They hold private
   values. `.gitignore` blocks them; do not force-add them.
+- **Do not delete the audit log bucket or its contents.** The logs are the only record of
+  what happened in the accounts.
 - **Do not delete the state bucket or its contents.** Without state, Terraform no longer
   knows what it manages.
 - **Keep workloads out of the management account.** Guardrails do not apply there.
 
 ## Not covered yet
 
-These need the log archive and security accounts to exist, so they come in a later step:
-
-- an organization-wide CloudTrail trail delivering to the log archive account;
-- IAM Access Analyzer, GuardDuty and Security Hub, administered from the security account;
+- GuardDuty and Security Hub, administered from the security account. Both are paid
+  services;
 - alternate contacts (billing, operations, security) on each account.

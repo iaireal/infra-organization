@@ -74,3 +74,36 @@ variable "monthly_budget_usd" {
   type        = number
   default     = 10
 }
+
+variable "log_archive_account_name" {
+  description = "Name, as written in `accounts`, of the account that stores the audit logs."
+  type        = string
+  default     = "iaireal-log-archive"
+
+  validation {
+    condition     = contains(keys(var.accounts), var.log_archive_account_name)
+    error_message = "log_archive_account_name must be one of the names in accounts."
+  }
+}
+
+variable "security_account_name" {
+  description = "Name, as written in `accounts`, of the account that runs the security tooling."
+  type        = string
+  default     = "iaireal-security"
+
+  validation {
+    condition     = contains(keys(var.accounts), var.security_account_name)
+    error_message = "security_account_name must be one of the names in accounts."
+  }
+}
+
+variable "cloudtrail_log_retention_days" {
+  description = "How many days the audit log files are kept before they are deleted."
+  type        = number
+  default     = 365
+
+  validation {
+    condition     = var.cloudtrail_log_retention_days >= 90
+    error_message = "Keep the audit logs for at least 90 days."
+  }
+}
