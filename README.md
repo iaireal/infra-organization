@@ -367,5 +367,4 @@ in `identity_center.tf`. For more than two people, switch to groups.
 ## Not covered yet
 
 - GuardDuty and Security Hub, administered from the security account. Both are paid
-  services;
-- alternate contacts (billing, operations, security) on each account.
+  services.
